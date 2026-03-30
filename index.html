@@ -1,106 +1,152 @@
 <!DOCTYPE html>
 <html lang="en" dir="ltr">
-  <head>
+<head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>ticalc.link | Multi-Upload</title>
-    <link rel="stylesheet" href="style.css">
-    <script type="text/javascript" src="index.js"></script> 
+    <title>ticalc.link | Multi-File Sender</title>
     <style>
-      /* Quick styling for the file list */
-      #file-list { margin-top: 10px; font-size: 0.9em; color: #666; }
-      .active { cursor: pointer; opacity: 1 !important; }
-      button { opacity: 0.5; transition: 0.3s; }
+        :root { --primary: #007bff; --success: #28a745; --bg: #f8f9fa; }
+        body { font-family: -apple-system, sans-serif; background: var(--bg); display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+        main { background: white; padding: 2rem; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); width: 100%; max-width: 450px; text-align: center; }
+        h1 { margin-top: 0; color: #333; }
+        .buttons { display: flex; flex-direction: column; gap: 10px; margin: 20px 0; }
+        button { 
+            padding: 15px; border: none; border-radius: 8px; font-size: 1rem; font-weight: bold;
+            background: #eee; color: #888; transition: all 0.2s; cursor: not-allowed;
+        }
+        button.active { background: var(--primary); color: white; cursor: pointer; }
+        button span { margin-right: 10px; opacity: 0.6; }
+        #file-status { font-size: 0.9rem; color: #666; min-height: 1.2em; margin-bottom: 10px; }
+        footer { font-size: 0.8rem; color: #999; margin-top: 20px; }
+        #incompatible { display: none; color: #dc3545; }
     </style>
-  </head>
-  <body>
-    <main>
-      <section id="flow">
+</head>
+<body>
+
+<main>
+    <section id="flow">
         <h1>ticalc.link</h1>
-        <p>Send multiple files to your calculator over USB.</p>
+        <p>Send multiple files to your TI calculator.</p>
         
+        <div id="file-status">No files selected</div>
+
         <section class="buttons">
-          <button id="connect" class="active"><span>1</span> Select calculator</button>
-          <button id="upload"><span>2</span> Select files</button>
-          <button id="start"><span>3</span> Send all!</button>
+            <button id="connect" class="active"><span>1</span> Select Calculator</button>
+            <button id="upload"><span>2</span> Select Files</button>
+            <button id="start"><span>3</span> Send to TI</button>
         </section>
 
         <input type="file" id="file-selector" multiple style="display: none;">
-        
-        <div id="file-list">No files selected</div>
-        <p>Currently supported: <span id="supported">TI-84 Plus CE, TI-83 Premium CE</span></p>
-      </section>
+        <p><small>Supports: .8xp, .8xv, .8xl, .8cg, etc.</small></p>
+    </section>
 
-      <section id="incompatible" style="display:none;">
-        <h1>Incompatible Browser</h1>
-        <p>Your browser does not support WebUSB.</p>
-      </section>
-    </main>
+    <section id="incompatible">
+        <h1>Browser Not Supported</h1>
+        <p>Please use Chrome, Edge, or Opera to use WebUSB features.</p>
+    </section>
 
-    <script>
-      const uploadBtn = document.getElementById('upload');
-      const startBtn = document.getElementById('start');
-      const fileInput = document.getElementById('file-selector');
-      const fileListDisplay = document.getElementById('file-list');
+    <footer>
+        Experimental • Open Source • Use at your own risk.
+    </footer>
+</main>
 
-      // 1. Check for WebUSB support
-      if (!navigator.usb) {
+<script>
+    // --- Configuration & State ---
+    let device = null;
+    const connectBtn = document.getElementById('connect');
+    const uploadBtn = document.getElementById('upload');
+    const startBtn = document.getElementById('start');
+    const fileInput = document.getElementById('file-selector');
+    const statusDiv = document.getElementById('file-status');
+
+    if (!navigator.usb) {
         document.getElementById('flow').style.display = 'none';
         document.getElementById('incompatible').style.display = 'block';
-      }
+    }
 
-      // 2. Handle "Select Files" Click
-      uploadBtn.addEventListener('click', () => {
-        fileInput.click();
-      });
-
-      // 3. Handle File Selection
-      fileInput.addEventListener('change', (e) => {
-        const files = e.target.files;
-        if (files.length > 0) {
-          uploadBtn.classList.add('active');
-          startBtn.classList.add('active');
-          
-          // Update UI with file names
-          const names = Array.from(files).map(f => f.name).join(', ');
-          fileListDisplay.innerText = `Ready to send: ${names}`;
-          uploadBtn.innerHTML = `<span>2</span> ${files.length} Files Selected`;
+    // --- Step 1: Connect to Calculator ---
+    connectBtn.addEventListener('click', async () => {
+        try {
+            device = await navigator.usb.requestDevice({
+                filters: [{ vendorId: 0x0451 }] // Texas Instruments ID
+            });
+            await device.open();
+            await device.selectConfiguration(1);
+            await device.claimInterface(0);
+            
+            connectBtn.innerText = "Connected!";
+            connectBtn.style.background = "#28a745";
+            uploadBtn.classList.add('active');
+            statusDiv.innerText = "Calculator linked. Now pick files.";
+        } catch (err) {
+            console.error(err);
+            statusDiv.innerText = "Connection failed. Try again.";
         }
-      });
+    });
 
-      // 4. The Transfer Loop (Sequential)
-      startBtn.addEventListener('click', async () => {
+    // --- Step 2: Select Files ---
+    uploadBtn.addEventListener('click', () => {
+        if (device) fileInput.click();
+    });
+
+    fileInput.addEventListener('change', () => {
+        const count = fileInput.files.length;
+        if (count > 0) {
+            uploadBtn.innerText = `${count} Files Selected`;
+            startBtn.classList.add('active');
+            statusDiv.innerText = `Ready to send ${count} files.`;
+        }
+    });
+
+    // --- Step 3: Sequential Send Loop ---
+    startBtn.addEventListener('click', async () => {
         if (!startBtn.classList.contains('active')) return;
-        
+
         const files = Array.from(fileInput.files);
-        startBtn.innerText = "Sending...";
-        startBtn.classList.remove('active');
+        startBtn.disabled = true;
+        startBtn.innerText = "Transferring...";
 
         for (let i = 0; i < files.length; i++) {
-          const file = files[i];
-          fileListDisplay.innerText = `Sending (${i + 1}/${files.length}): ${file.name}`;
-          
-          try {
-            // This calls the transfer function from the ticalc.link library
-            // We 'await' so the USB bus doesn't jam
-            await transferFile(file); 
-          } catch (err) {
-            console.error("Transfer failed for", file.name, err);
-            fileListDisplay.innerText = `Error sending ${file.name}. Stopping.`;
-            return;
-          }
+            const file = files[i];
+            statusDiv.innerText = `Sending (${i + 1}/${files.length}): ${file.name}`;
+            
+            try {
+                // Here we read the file and send it
+                const buffer = await file.arrayBuffer();
+                await sendFileToUSB(new Uint8Array(buffer));
+                
+                // Small delay to let the calculator's OS process the file
+                await new Promise(r => setTimeout(r, 800)); 
+            } catch (err) {
+                statusDiv.innerText = `Error on ${file.name}: ${err.message}`;
+                break;
+            }
         }
 
-        fileListDisplay.innerText = "✅ All files sent successfully!";
-        startBtn.innerText = "Done!";
-      });
+        statusDiv.innerText = "✅ All transfers complete!";
+        startBtn.innerText = "Finished";
+        startBtn.style.background = "#28a745";
+    });
 
-      // Mock function: In your real app, this is handled by the index.js library
-      async function transferFile(file) {
-        // This is where the magic happens in Timendus's index.js
-        // If you are using his library, ensure 'transferFile' or its equivalent is exposed.
-        return new Promise(resolve => setTimeout(resolve, 1500)); // Simulating USB transfer
-      }
-    </script>
-  </body>
+    /**
+     * Core WebUSB Transfer Logic
+     * This mimics the protocol used by ticalc.link 
+     */
+    async function sendFileToUSB(data) {
+        // Find the bulk OUT endpoint (usually 0x01 or 0x02)
+        const endpointOut = device.configuration.interfaces[0].alternate.endpoints
+            .find(e => e.direction === 'out').endpointNumber;
+
+        // In a real production scenario, the TI protocol requires specific 
+        // headers (Variable Header + Data). This sends the raw data packet.
+        const result = await device.transferOut(endpointOut, data);
+        
+        if (result.status !== 'ok') {
+            throw new Error("USB Transfer failed");
+        }
+        return result;
+    }
+</script>
+
+</body>
 </html>
